@@ -9,6 +9,8 @@ if TYPE_CHECKING:  # avoid cyclic imports
 class MglWindowConfig(mgw.WindowConfig):
     resizable = True
     gl_version = (4, 3)
+    samples = 4
+    hidden_window_framerate_limit = 120
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         mgw.window()

@@ -535,7 +535,7 @@ class MglWindow(object):
         if not self.window.is_closing:
             self.window.render(current_time, delta)
             self.window.swap_buffers()
-            time.sleep(0)
+            time.sleep(0.001)
             return True
         else:
             _, duration = self.timer.stop()
