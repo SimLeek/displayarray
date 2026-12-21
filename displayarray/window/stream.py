@@ -4,8 +4,9 @@ A producer (e.g. a training loop) makes frames a batch at a time: dozens at once
 batch. StreamDisplay plays each batch back evenly instead of jumping to its last frame, like token streaming:
 it measures the time between batch arrivals and spreads the queued frames over the time left until the next
 batch is due. The first batch plays at `start_fps` (the rate needs two arrivals); after that the rate
-follows the producer. Behind (frames still queued when a batch is due) it speeds up, up to `max_fps`; out of
-frames it holds the last one.
+follows the producer. Behind (frames still queued when a batch is due) it speeds up. When the frames come
+faster than the window can draw (it waits for vsync, ~60 fps) it shows every k-th frame, evenly, rather than
+dropping runs of frames. Out of frames it holds the last one.
 
 The window lives in its own process, so the producer never waits on drawing or the GIL, and OpenGL keeps
 that process's main thread. send() never blocks: when `max_batches` batches are already waiting, the oldest
@@ -20,6 +21,7 @@ is dropped.
 
 from __future__ import annotations
 
+import math
 import multiprocessing as mp
 import queue
 import time
@@ -63,6 +65,7 @@ def _play(q, name: str, start_fps: float, max_fps: float, max_batches: int, mgl_
     last_arrival = None
     interval = None  # running average of the time between batch arrivals
     next_t = 0.0
+    draw = 0.0  # running average of one frame's draw time (update() waits for vsync)
     while not d.exited():
         while True:  # take whatever arrived
             try:
@@ -82,19 +85,25 @@ def _play(q, name: str, start_fps: float, max_fps: float, max_batches: int, mgl_
                 batches.popleft()
         now = time.time()
         if batches and now >= next_t:
-            frame = batches[0].pop(0)
-            if not batches[0]:
-                batches.popleft()
-            d.update(frame, name)
             left = sum(len(b) for b in batches)
             if interval is None:
-                period = 1.0 / start_fps
+                per_frame = 1.0 / start_fps
             else:
                 # spread what is queued over the time until the next batch is due (one interval when that
                 # time has passed: then the backlog alone sets the pace)
                 due = last_arrival + interval - now
-                period = (due if due > 0 else interval) / max(left, 1)
-            next_t = now + max(period, 1.0 / max_fps)
+                per_frame = (due if due > 0 else interval) / left
+            # faster than the window can draw (vsync, ~60 fps): show every k-th frame, so motion stays even
+            k = min(left, max(1, math.ceil(max(draw, 1.0 / max_fps) / per_frame)))
+            for _ in range(k):
+                frame = batches[0].pop(0)
+                if not batches[0]:
+                    batches.popleft()
+            t0 = time.time()
+            d.update(frame, name)
+            dt = time.time() - t0
+            draw = dt if draw == 0.0 else 0.9 * draw + 0.1 * dt
+            next_t = now + per_frame * k
         else:
             d.update()  # keep the window responsive between frames
             time.sleep(max(0.0, min(next_t - time.time(), 0.004)))
