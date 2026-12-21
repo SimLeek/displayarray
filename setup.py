@@ -39,10 +39,13 @@ setup(
         "displayarray.font"
     ],
     package_dir={"": "."},
-    package_data={},
+    package_data={"displayarray.window": ["*.frag", "*.vert"]},
     install_requires=[
         "moderngl",
         "moderngl-window",
+        "glfw",
+        "Pillow",
+        "fonttools",
         "rectpack",
         "docopt==0.6.2",
         "localpubsub==0.0.4",
