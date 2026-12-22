@@ -36,6 +36,9 @@ class StreamDisplay:
                  max_batches: int = 4, mgl_config=None):
         ctx = mp.get_context("spawn")
         self._q = ctx.Queue()
+        # frames are disposable: at exit never wait to flush them to a window that is gone (it would hang the
+        # producer's interpreter shutdown forever)
+        self._q.cancel_join_thread()
         self._proc = ctx.Process(target=_play, args=(self._q, name, start_fps, max_fps, max_batches, mgl_config),
                                  daemon=True)
         self._proc.start()
