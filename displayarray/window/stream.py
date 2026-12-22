@@ -25,12 +25,16 @@ them). The first producer starts a window server (a detached process, so it outl
 producer streams to it under its own name, each name paced on its own. The server closes the window
 `linger` seconds after its last producer is gone (ended, exited or killed); closing the window stops no
 producer. Address: a Unix socket per user (`address` to choose another).
+
+DISPLAYARRAY_STREAM_STATS=<file>: the window loop appends one JSON line per second: draws per second and
+frames shown per second for each stream (to check the frame rate).
 """
 
 from __future__ import annotations
 
 import argparse
 import fcntl
+import json
 import math
 import multiprocessing as mp
 import os
@@ -179,7 +183,16 @@ def _run(d, poll, stop, start_fps: float, max_fps: float, max_batches: int) -> N
     Every due stream's frame is drawn in one update (one vsync wait however many streams)."""
     pacers: dict[str, _Pacer] = {}
     draw = 0.0  # running average of one update's draw time
+    stats_path = os.environ.get("DISPLAYARRAY_STREAM_STATS")
+    shown: dict[str, int] = {}
+    n_draws, stats_t = 0, time.time()
     while not d.exited():
+        if stats_path and time.time() - stats_t >= 1.0:
+            el, stats_t = time.time() - stats_t, time.time()
+            with open(stats_path, "a") as fh:
+                fh.write(json.dumps({"t": round(stats_t, 2), "draws_per_s": round(n_draws / el, 1),
+                                     "shown_per_s": {k: round(v / el, 1) for k, v in shown.items()}}) + "\n")
+            shown, n_draws = {}, 0
         if stop():
             d.end()
             return
@@ -197,6 +210,9 @@ def _run(d, poll, stop, start_fps: float, max_fps: float, max_batches: int) -> N
                 names.append(name)
                 frames.append(f)
         if frames:
+            n_draws += 1
+            for n in names:
+                shown[n] = shown.get(n, 0) + 1
             t0 = time.time()
             d.update(frames, names)
             dt = time.time() - t0
