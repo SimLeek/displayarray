@@ -9,7 +9,8 @@ faster than the window can draw (it waits for vsync, ~60 fps) it shows every k-t
 dropping runs of frames. Out of frames it holds the last one.
 
 The window lives in its own process, so the producer never waits on drawing or the GIL, and OpenGL keeps
-that process's main thread. send() never blocks: when `max_batches` batches are already waiting, the oldest
+that process's main thread; it closes when end() is called or the producer process dies (also when it is
+killed). send() never blocks: when `max_batches` batches are already waiting, the oldest
 is dropped.
 
     stream = StreamDisplay("prediction")
@@ -61,12 +62,16 @@ def _play(q, name: str, start_fps: float, max_fps: float, max_batches: int, mgl_
     from displayarray import display
 
     d = display(mgl_config=mgl_config)
+    parent = mp.parent_process()  # the producer; if it dies without end() (killed), close the window too
     batches: deque[list] = deque()  # waiting batches, oldest first; the front one is playing
     last_arrival = None
     interval = None  # running average of the time between batch arrivals
     next_t = 0.0
     draw = 0.0  # running average of one frame's draw time (update() waits for vsync)
     while not d.exited():
+        if parent is not None and not parent.is_alive():
+            d.end()
+            return
         while True:  # take whatever arrived
             try:
                 item = q.get_nowait()
