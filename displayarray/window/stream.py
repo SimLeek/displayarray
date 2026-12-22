@@ -179,9 +179,11 @@ class _Pacer:
 
 
 def _run(d, poll, stop, start_fps: float, max_fps: float, max_batches: int) -> None:
-    """The window loop: poll() -> new (name, t, frames) items, or None for "close"; stop() -> close now.
-    Every due stream's frame is drawn in one update (one vsync wait however many streams)."""
+    """The window loop: poll() -> new (name, t, frames) items, (name,) for "that stream's producer is
+    gone" (its tile is removed once its queued frames have played), or None for "close"; stop() -> close
+    now. Every due stream's frame is drawn in one update (one vsync wait however many streams)."""
     pacers: dict[str, _Pacer] = {}
+    gone: set[str] = set()
     draw = 0.0  # running average of one update's draw time
     stats_path = os.environ.get("DISPLAYARRAY_STREAM_STATS")
     shown: dict[str, int] = {}
@@ -200,8 +202,18 @@ def _run(d, poll, stop, start_fps: float, max_fps: float, max_batches: int) -> N
             if item is None:
                 d.end()
                 return
+            if len(item) == 1:
+                gone.add(item[0])
+                continue
             name, t, frames = item
+            gone.discard(name)  # a producer that came back under the same name
             pacers.setdefault(name, _Pacer(start_fps, max_batches)).add(t, frames)
+        for name in [n for n in gone if n not in pacers or not pacers[n].batches]:
+            gone.discard(name)
+            pacers.pop(name, None)
+            shown.pop(name, None)
+            if hasattr(d, "remove_source"):
+                d.remove_source(name)
         now = time.time()
         names, frames = [], []
         for name, p in pacers.items():
@@ -288,6 +300,7 @@ def serve(address: str = DEFAULT_ADDRESS, start_fps: float = 30.0, max_fps: floa
         os.unlink(address)  # a stale socket from a server that died (we hold the lock, so none is running)
     listener = Listener(address, family="AF_UNIX", authkey=_AUTH)
     conns: list = []
+    names_of: dict = {}  # connection -> the stream names it sent
     lock_c = threading.Lock()
 
     def accept_loop():
@@ -310,10 +323,12 @@ def serve(address: str = DEFAULT_ADDRESS, start_fps: float = 30.0, max_fps: floa
             try:
                 while c.poll():
                     items.append(c.recv())
-            except (OSError, EOFError):  # that producer is gone (ended, exited or killed)
+                    names_of.setdefault(c, set()).add(items[-1][0])
+            except (OSError, EOFError):  # that producer is gone (ended, exited or killed): drop its streams
                 with lock_c:
                     conns.remove(c)
                 c.close()
+                items += [(n,) for n in sorted(names_of.pop(c, ()))]
         with lock_c:
             if conns:
                 last_seen[0] = time.time()
