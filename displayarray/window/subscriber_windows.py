@@ -104,6 +104,24 @@ class SubscriberWindows(object):
         self.input_cams.append(uid)
         return self
 
+    def remove_source(self, name):
+        """Stop showing a source added by update(arr, id) (one frame per source): its frame, its tile, and
+        its name. Returns False if it is not shown."""
+        uid = uid_for_source(name)
+        if uid not in self.input_vid_global_names:
+            return False
+        k = self.input_vid_global_names.index(uid)
+        del self.input_vid_global_names[k]
+        for lst in (self.input_cams, self.source_names):
+            if uid in lst:
+                lst.remove(uid)
+        self.FRAME_DICT.pop(uid, None)
+        if k < len(self.window_names):
+            win = self.window_names.pop(k)
+            if self.displayer is not None and hasattr(self.displayer, "remove"):
+                self.displayer.remove(win)
+        return True
+
     def add_window(self, name):
         """Add another window for this class to display sources with. The name will be the title."""
         self.window_names.append(name)

@@ -7,7 +7,9 @@ import os
 def load_font(ttf_path=None, font_size=32):
     if ttf_path is None:
         ttf_path = get_default_font()
-    font = ImageFont.truetype(ttf_path, font_size)
+    # BASIC layout: glyphs are drawn one at a time, no shaping; raqm (Pillow's default when installed) fails
+    # on some code points in a font's cmap (RuntimeError: raqm_layout() failed)
+    font = ImageFont.truetype(ttf_path, font_size, layout_engine=ImageFont.Layout.BASIC)
     return font
 
 def get_available_characters(font_path):

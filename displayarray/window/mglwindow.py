@@ -88,6 +88,16 @@ class InputTextureInfosUBO(object):
 
         return i
 
+    def remove_input_stream(self, i):
+        """Drop stream i; the streams after it move down one index and their data packs down."""
+        del self.tex_levels[i], self.input_image[i], self.names[i]
+        start = 0 if i == 0 else (self.tex_levels[i - 1]['startIdx'] + self.tex_levels[i - 1]['width'] *
+                                  self.tex_levels[i - 1]['height'] * self.tex_levels[i - 1]['channels'])
+        for j in range(i, len(self.tex_levels)):
+            self.tex_levels[j]['startIdx'] = start
+            self.input_image[j] = (self.input_image[j][0], start)
+            start += self.tex_levels[j]['width'] * self.tex_levels[j]['height'] * self.tex_levels[j]['channels']
+
     def set_input_stream(self, i, img:np.ndarray, name = None, flags:int=0):
         # todo: deal with setting index that doesn't exist
         start_index = self.tex_levels[i]['startIdx']
@@ -519,6 +529,19 @@ class MglWindow(object):
                 self.app.input_texture_infos_ubo.set_input_stream(i, frame, name=window_name, flags=9)
             else:
                 self.window_names[window_name] = self.app.input_texture_infos_ubo.append_input_stream(frame, name=window_name, flags=9)
+
+    def remove(self, window_name):
+        """Remove a shown frame by name (its tile disappears; the others keep their places)."""
+        for names in (self.window_names, self.csr_window_names):
+            if window_name in names:
+                i = names.pop(window_name)
+                self.app.input_texture_infos_ubo.remove_input_stream(i)
+                for d in (self.window_names, self.csr_window_names):
+                    for k, v in d.items():
+                        if v > i:
+                            d[k] = v - 1
+                return True
+        return False
 
     def update(self):
         if self.timer is not None:
