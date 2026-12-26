@@ -21,7 +21,7 @@ is dropped.
 shared=False (the default): the window is this producer's own; it closes when end() is called or the
 producer process dies (also when it is killed).
 shared=True: one window for every producer on the machine (e.g. several training runs; press p to pack
-them). The first producer starts a window server (a detached process, so it outlives that producer); each
+them; the tiles are packed again by themselves whenever a stream is added or removed). The first producer starts a window server (a detached process, so it outlives that producer); each
 producer streams to it under its own name, each name paced on its own. The server closes the window
 `linger` seconds after its last producer is gone (ended, exited or killed); closing the window stops no
 producer. Address: a Unix socket per user (`address` to choose another).
@@ -184,6 +184,8 @@ def _run(d, poll, stop, start_fps: float, max_fps: float, max_batches: int) -> N
     now. Every due stream's frame is drawn in one update (one vsync wait however many streams)."""
     pacers: dict[str, _Pacer] = {}
     gone: set[str] = set()
+    tiles: set[str] = set()  # the streams with a tile in the window
+    repack = 0  # updates left to pack the tiles after (as the P key): a tile was added or removed
     draw = 0.0  # running average of one update's draw time
     stats_path = os.environ.get("DISPLAYARRAY_STREAM_STATS")
     shown: dict[str, int] = {}
@@ -214,6 +216,8 @@ def _run(d, poll, stop, start_fps: float, max_fps: float, max_batches: int) -> N
             shown.pop(name, None)
             if hasattr(d, "remove_source"):
                 d.remove_source(name)
+            tiles.discard(name)
+            repack = 2
         now = time.time()
         names, frames = [], []
         for name, p in pacers.items():
@@ -228,11 +232,27 @@ def _run(d, poll, stop, start_fps: float, max_fps: float, max_batches: int) -> N
             t0 = time.time()
             d.update(frames, names)
             dt = time.time() - t0
+            if not tiles.issuperset(names):
+                tiles.update(names)
+                repack = 2
             draw = dt if draw == 0.0 else 0.9 * draw + 0.1 * dt
         else:
             d.update()  # keep the window responsive between frames
+        if repack:  # this update and the next: the new or removed tile's texture level may land one update late
+            repack -= 1
+            _pack(d)
             nxt = min((p.next_t for p in pacers.values() if p.batches), default=now + 0.004)
             time.sleep(max(0.0, min(nxt - time.time(), 0.004)))
+
+
+def _pack(d) -> None:
+    """Pack the window's tiles (what the P key does), if the window can."""
+    cfg = getattr(getattr(d, "displayer", None), "config", None)
+    if hasattr(cfg, "pack"):
+        try:
+            cfg.pack()
+        except Exception:  # a packing failure must not take the shared window down
+            pass
 
 
 def _play(q, name: str, start_fps: float, max_fps: float, max_batches: int, mgl_config) -> None:

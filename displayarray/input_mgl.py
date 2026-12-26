@@ -146,39 +146,44 @@ class MglWindowConfig(mgw.WindowConfig):
 
     def on_key_event(self, key, action, modifiers):
         if key == self.wnd.keys.P and action == self.wnd.keys.ACTION_PRESS:
-            if self.rbuf is None:
-                return
-            rects = []
-            for i in range(len(self.rbuf.tex_levels)):
-                r = self.rbuf.tex_levels[i]['rect']  #ltrb
-                rects.append((r[2]-r[0], r[3]-r[1]))
-            packer = rectpack.newPacker(
-                mode=rectpack.PackingMode.Offline,
-                pack_algo=rectpack.MaxRectsBaf,
-                bin_algo=rectpack.PackingBin.BFF,
-                sort_algo=rectpack.SORT_AREA,
-                rotation=False
-            )
+            self.pack()
 
-            bins = [(self.wnd.height, self.wnd.width)]
+    def pack(self):
+        """Pack every tile into the window without overlap (the P key; also run by the shared stream window
+        whenever a stream's tile is added or removed)."""
+        if self.rbuf is None:
+            return
+        rects = []
+        for i in range(len(self.rbuf.tex_levels)):
+            r = self.rbuf.tex_levels[i]['rect']  #ltrb
+            rects.append((r[2]-r[0], r[3]-r[1]))
+        packer = rectpack.newPacker(
+            mode=rectpack.PackingMode.Offline,
+            pack_algo=rectpack.MaxRectsBaf,
+            bin_algo=rectpack.PackingBin.BFF,
+            sort_algo=rectpack.SORT_AREA,
+            rotation=False
+        )
 
-            for i,r in enumerate(rects):
-                packer.add_rect(*r, rid=i)
+        bins = [(self.wnd.height, self.wnd.width)]
 
-            # Add the bins where the rectangles will be placed
-            for b in bins:
-                packer.add_bin(*b)
+        for i,r in enumerate(rects):
+            packer.add_rect(*r, rid=i)
 
-            # Start packing
-            packer.pack()
+        # Add the bins where the rectangles will be placed
+        for b in bins:
+            packer.add_bin(*b)
 
-            all_rects = packer.rect_list()
-            for rect in all_rects:
-                b, x, y, w, h, rid = rect
-                self.rbuf.tex_levels[rid]['rect'][0] = x
-                self.rbuf.tex_levels[rid]['rect'][1] = y
-                self.rbuf.tex_levels[rid]['rect'][2] = x+w
-                self.rbuf.tex_levels[rid]['rect'][3] = y + h
+        # Start packing
+        packer.pack()
+
+        all_rects = packer.rect_list()
+        for rect in all_rects:
+            b, x, y, w, h, rid = rect
+            self.rbuf.tex_levels[rid]['rect'][0] = x
+            self.rbuf.tex_levels[rid]['rect'][1] = y
+            self.rbuf.tex_levels[rid]['rect'][2] = x+w
+            self.rbuf.tex_levels[rid]['rect'][3] = y + h
 
 
 class PassthruMglWindowConfig(MglWindowConfig):
