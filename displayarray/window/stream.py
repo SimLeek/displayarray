@@ -20,11 +20,13 @@ is dropped.
 
 shared=False (the default): the window is this producer's own; it closes when end() is called or the
 producer process dies (also when it is killed).
-shared=True: one window for every producer on the machine (e.g. several training runs; press p to pack
-them; the tiles are packed again by themselves whenever a stream is added or removed). The first producer starts a window server (a detached process, so it outlives that producer); each
-producer streams to it under its own name, each name paced on its own. The server closes the window
-`linger` seconds after its last producer is gone (ended, exited or killed); closing the window stops no
-producer. Address: a Unix socket per user (`address` to choose another).
+shared=True: one window for every producer on the machine (e.g. several training runs). The tiles are
+packed whenever a stream is added or removed (p packs them again). The first producer starts a window server
+(a detached process, so it outlives that producer); each producer streams to it under its own name, each name
+paced on its own. The server closes the window `linger` seconds after its last producer is gone (ended,
+exited or killed). Closing the window stops no producer, and a producer whose window went away (closed, or
+the server restarted to update it) reconnects every few seconds, starting a new server if none answers: the
+window comes back with every live stream. Address: a Unix socket per user (`address` to choose another).
 
 DISPLAYARRAY_STREAM_STATS=<file>: the window loop appends one JSON line per second: draws per second and
 frames shown per second for each stream (to check the frame rate).
@@ -69,9 +71,9 @@ class StreamDisplay:
             self._proc.start()
             return
         self._address = address or DEFAULT_ADDRESS
-        self._conn = _connect_or_start(self._address, start_fps, max_fps, max_batches, linger)
+        self._server_args = (start_fps, max_fps, max_batches, linger)
         self._out: queue.Queue = queue.Queue(maxsize=max_batches)
-        self._broken = self._conn is None
+        self._broken = False  # shared: True only after end(); a lost window is reopened (see _send_loop)
         self._sender = threading.Thread(target=self._send_loop, daemon=True)
         self._sender.start()
 
@@ -94,7 +96,8 @@ class StreamDisplay:
                     pass
 
     def exited(self) -> bool:
-        """True once the window was closed (or the process ended)."""
+        """True once the window was closed (or the process ended). Shared: only after end(); a lost window
+        is reopened."""
         if self.shared:
             return self._broken
         return not self._proc.is_alive()
@@ -116,23 +119,28 @@ class StreamDisplay:
         self._broken = True
 
     def _send_loop(self) -> None:
-        conn = self._conn
-        if conn is None:
-            return
-        try:
-            while True:
-                item = self._out.get()
-                if item is None:
-                    break
-                conn.send((self.name, *item))
-        except (OSError, EOFError):  # the window (server) is gone
-            pass
-        finally:
-            self._broken = True
+        """Send the queued batches to the window server. If there is none, or it goes away (closed, or
+        restarted to update it), connect again every few seconds, starting a server if none answers: the
+        stream comes back by itself. Batches queued meanwhile are kept (the oldest dropped when full)."""
+        while not self._broken:
+            conn = _connect_or_start(self._address, *self._server_args)
+            if conn is None:
+                time.sleep(5.0)
+                continue
             try:
-                conn.close()
-            except OSError:
-                pass
+                while True:
+                    item = self._out.get()
+                    if item is None:
+                        self._broken = True
+                        return
+                    conn.send((self.name, *item))
+            except (OSError, EOFError):  # the window (server) is gone: reconnect
+                time.sleep(1.0)
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
 
 
 class _Pacer:
